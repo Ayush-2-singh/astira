@@ -1,0 +1,620 @@
+// SanDose LIMS — PostgreSQL schema (Prisma)
+// Data residency: deploy in AWS ap-south-1 (Mumbai) for DPDP Act compliance.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  SUPER_ADMIN
+  CENTRE_ADMIN
+  BILLING_EXECUTIVE
+  LAB_TECHNICIAN
+  VIEWER
+}
+
+enum ApprovalStatus {
+  Pending
+  Approved
+  Declined
+}
+
+enum ReceiptStatus {
+  Active
+  Cancelled
+}
+
+model User {
+  id        String   @id @default(cuid())
+  email     String   @unique
+  name      String
+  password  String // bcrypt hash
+  role      Role     @default(VIEWER)
+  centreId  String?
+  centre    Centre?  @relation(fields: [centreId], references: [id])
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  discountRequests DiscountRequest[] @relation("RequestedBy")
+  decisions        DiscountRequest[] @relation("DecidedBy")
+  auditLogs        AuditLog[]
+}
+
+model Centre {
+  id       String           @id @default(cuid())
+  code     String           @unique // e.g. "13817"
+  name     String // e.g. "LAPETOS HEALTHCARE"
+  city     String?
+  isActive Boolean          @default(true)
+  users    User[]
+  bills    Bill[]
+  receipts Receipt[]
+  ranges   ReferenceRange[]
+  visits   Visit[]
+}
+
+model Patient {
+  id          String   @id @default(cuid())
+  patientNo   String   @unique
+  name        String
+  age         Int?
+  gender      String? // Male | Female | Other
+  abhaId      String?  @unique // ABDM linkage
+  phone       String?
+  email       String?
+  address     String?
+  consentDpdp Boolean  @default(true) // DPDP Act 2023 consent captured
+  centreId    String?
+  createdAt   DateTime @default(now())
+  visits      Visit[]
+
+  @@index([phone])
+}
+
+model Visit {
+  id        String    @id @default(cuid())
+  visitNo   String    @unique
+  labNo     String    @unique
+  patientId String
+  patient   Patient   @relation(fields: [patientId], references: [id])
+  centreId  String
+  centre    Centre    @relation(fields: [centreId], references: [id])
+  priority  String    @default("Routine") // Routine | Urgent | STAT
+  status    String    @default("Ordered") // Ordered | Collected | In Process | Verified | Dispatched
+  doctor    String?
+  tatDue    DateTime?
+  // One visit can produce a hospital bill and a pathology bill; see BillingEntity.
+  bills     Bill[]
+  samples   Sample[]
+  results   Result[]
+  createdAt DateTime  @default(now())
+}
+
+model Bill {
+  id            String            @id @default(cuid())
+  // A bill carries exactly one GSTIN, so uniqueness is (visit, entity) — not visit.
+  visitId       String
+  visit         Visit             @relation(fields: [visitId], references: [id])
+  entityId      String?
+  entity        BillingEntity?    @relation(fields: [entityId], references: [id])
+  billNo        String?           @unique
+  placeOfSupply String?
+  exempt        Boolean           @default(false)
+  cgst          Decimal           @default(0) @db.Decimal(12, 2)
+  sgst          Decimal           @default(0) @db.Decimal(12, 2)
+  igst          Decimal           @default(0) @db.Decimal(12, 2)
+  centreId      String
+  centre        Centre            @relation(fields: [centreId], references: [id])
+  billAmount    Decimal           @db.Decimal(12, 2)
+  paidAmount    Decimal           @default(0) @db.Decimal(12, 2)
+  balance       Decimal           @db.Decimal(12, 2)
+  gstin         String?
+  /// Corporate / institutional account that the bill is raised against.
+  /// Credit is tracked per (referrerCode, entityId) — see ReferrerCredit.
+  referrerCode  String?
+  items         BillItem[]
+  receipts      Receipt[]
+  discounts     DiscountRequest[]
+  createdAt     DateTime          @default(now())
+
+  @@unique([visitId, entityId])
+  @@index([referrerCode])
+  @@index([entityId])
+}
+
+model BillItem {
+  id       String  @id @default(cuid())
+  billId   String
+  bill     Bill    @relation(fields: [billId], references: [id], onDelete: Cascade)
+  testId   String?
+  testName String
+  amount   Decimal @db.Decimal(12, 2)
+}
+
+model Receipt {
+  id                    String         @id @default(cuid())
+  receiptNo             String         @unique
+  billId                String
+  entityId              String?
+  entity                BillingEntity? @relation(fields: [entityId], references: [id])
+  collectedByEntityCode String?
+  bill                  Bill           @relation(fields: [billId], references: [id])
+  centreId              String
+  centre                Centre         @relation(fields: [centreId], references: [id])
+  rateType              String         @default("Standard")
+  mode                  String // Cash | UPI | Card | Insurance
+  amount                Decimal        @db.Decimal(12, 2)
+  status                ReceiptStatus  @default(Active)
+  cancelReason          String?
+  createdAt             DateTime       @default(now())
+}
+
+model DiscountRequest {
+  id             String         @id @default(cuid())
+  billId         String
+  bill           Bill           @relation(fields: [billId], references: [id])
+  requestedById  String
+  requestedBy    User           @relation("RequestedBy", fields: [requestedById], references: [id])
+  decidedById    String?
+  decidedBy      User?          @relation("DecidedBy", fields: [decidedById], references: [id])
+  billAmount     Decimal        @db.Decimal(12, 2)
+  discountAmount Decimal        @db.Decimal(12, 2)
+  /// Which entity's revenue this discount reduces, and the policy verdict.
+  entityCode     String?
+  policyStatus   String?
+  discountPct    Float?
+  reason         String
+  status         ApprovalStatus @default(Pending)
+  decisionNote   String?
+  createdAt      DateTime       @default(now())
+  decidedAt      DateTime?
+}
+
+model Sample {
+  id          String      @id @default(cuid())
+  barcode     String      @unique
+  labNo       String
+  visitId     String?
+  visit       Visit?      @relation(fields: [visitId], references: [id])
+  testId      String?
+  test        TestMaster? @relation(fields: [testId], references: [id])
+  status      String      @default("Ordered") // Ordered | Collected | Received | In Process | Verified | Dispatched
+  collectedAt DateTime?
+  collectedBy String?
+  centreId    String?
+  results     Result[]
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+}
+
+model TestMaster {
+  id          String           @id @default(cuid())
+  code        String           @unique
+  name        String
+  department  String
+  machine     String?
+  price       Decimal          @default(0) @db.Decimal(12, 2)
+  tatHours    Int              @default(8)
+  autoApprove Boolean          @default(false)
+  isActive    Boolean          @default(true)
+  samples     Sample[]
+  results     Result[]
+  ranges      ReferenceRange[]
+}
+
+model ReferenceRange {
+  id        String      @id @default(cuid())
+  test      String
+  testId    String?
+  testRef   TestMaster? @relation(fields: [testId], references: [id])
+  centreId  String
+  centre    Centre      @relation(fields: [centreId], references: [id])
+  machine   String
+  low       String
+  high      String
+  unit      String
+  updatedAt DateTime    @updatedAt
+}
+
+model Result {
+  id              String     @id @default(cuid())
+  labNo           String
+  visitId         String?
+  visit           Visit?     @relation(fields: [visitId], references: [id])
+  sampleId        String?
+  sample          Sample?    @relation(fields: [sampleId], references: [id])
+  testId          String
+  test            TestMaster @relation(fields: [testId], references: [id])
+  value           String
+  unit            String?
+  refLow          String?
+  refHigh         String?
+  flag            String     @default("Normal") // Normal | High | Low | Critical
+  machine         String?
+  status          String     @default("Entered") // Entered | Validated | Dispatched
+  enteredById     String?
+  enteredAt       DateTime   @default(now())
+  validatedById   String?
+  validatedAt     DateTime?
+  dispatchedAt    DateTime?
+  dispatchChannel String?
+  createdAt       DateTime   @default(now())
+  updatedAt       DateTime   @updatedAt
+
+  @@index([labNo])
+  @@index([status])
+}
+
+model PaymentMode {
+  id        String   @id @default(cuid())
+  code      String   @unique
+  name      String
+  detail    String?
+  isActive  Boolean  @default(true)
+  updatedAt DateTime @updatedAt
+}
+
+model ConsentForm {
+  id        String   @id @default(cuid())
+  code      String   @unique
+  name      String
+  detail    String?
+  isActive  Boolean  @default(true)
+  updatedAt DateTime @updatedAt
+}
+
+model HistoTemplate {
+  id        String   @id @default(cuid())
+  code      String   @unique
+  name      String
+  detail    String?
+  isActive  Boolean  @default(true)
+  updatedAt DateTime @updatedAt
+}
+
+model MembershipPlan {
+  id        String   @id @default(cuid())
+  code      String   @unique
+  name      String
+  detail    String?
+  isActive  Boolean  @default(true)
+  updatedAt DateTime @updatedAt
+}
+
+model AuditLog {
+  id        String   @id @default(cuid())
+  userId    String?
+  user      User?    @relation(fields: [userId], references: [id])
+  action    String // e.g. DISCOUNT_APPROVED, RECEIPT_CANCELLED
+  entity    String // e.g. DiscountRequest, Receipt
+  entityId  String
+  oldValue  String?  @db.Text
+  newValue  String?  @db.Text
+  ipAddress String?
+  createdAt DateTime @default(now())
+
+  @@index([entity, entityId])
+  @@index([createdAt])
+}
+
+// ── Phase 3: integrations ──
+
+model MessageLog {
+  id          String    @id @default(cuid())
+  channel     String // WhatsApp | SMS | Email | Print
+  recipient   String
+  template    String?
+  labNo       String?
+  body        String?
+  provider    String? // meta | interakt | msg91 | dry-run
+  providerRef String?
+  status      String    @default("Queued") // Queued | Sent | Delivered | Failed
+  error       String?
+  sentAt      DateTime?
+  createdAt   DateTime  @default(now())
+
+  @@index([labNo])
+  @@index([status])
+}
+
+model AnalyzerMessage {
+  id          String   @id @default(cuid())
+  protocol    String   @default("HL7") // HL7 | ASTM
+  machine     String?
+  rawMessage  String
+  controlId   String?
+  labNo       String?
+  messageType String?
+  parsedCount Int      @default(0)
+  status      String   @default("Received") // Received | Parsed | Failed | Imported
+  error       String?
+  receivedAt  DateTime @default(now())
+
+  @@index([status])
+}
+
+model PaymentLink {
+  id          String    @id @default(cuid())
+  reference   String    @unique
+  billId      String?
+  labNo       String?
+  amount      Decimal   @db.Decimal(12, 2)
+  currency    String    @default("INR")
+  provider    String    @default("razorpay")
+  providerRef String?
+  shortUrl    String?
+  qrData      String?
+  status      String    @default("Created") // Created | Paid | Expired | Cancelled
+  paidAt      DateTime?
+  createdAt   DateTime  @default(now())
+
+  @@index([labNo])
+}
+
+// ── Phase 4: quality control, inventory, referrers ──
+
+model QcControl {
+  id         String     @id @default(cuid())
+  code       String     @unique
+  testId     String?
+  testName   String
+  lotNumber  String
+  level      String // Level 1 (normal) | Level 2 (abnormal)
+  machine    String?
+  targetMean Float
+  targetSd   Float
+  unit       String?
+  isActive   Boolean    @default(true)
+  results    QcResult[]
+  createdAt  DateTime   @default(now())
+}
+
+model QcResult {
+  id         String    @id @default(cuid())
+  controlId  String
+  control    QcControl @relation(fields: [controlId], references: [id], onDelete: Cascade)
+  value      Float
+  zScore     Float
+  operator   String?
+  measuredAt DateTime  @default(now())
+
+  @@index([controlId, measuredAt])
+}
+
+model ReagentLot {
+  id        String    @id @default(cuid())
+  code      String    @unique
+  name      String
+  lotNumber String
+  supplier  String?
+  category  String    @default("Reagent") // Reagent | Control | Calibrator | Consumable
+  quantity  Int       @default(0)
+  reorderAt Int       @default(10)
+  unit      String    @default("vial")
+  expiresAt DateTime?
+  centreId  String?
+  createdAt DateTime  @default(now())
+
+  @@index([category])
+}
+
+model Referrer {
+  id            String   @id @default(cuid())
+  code          String   @unique
+  name          String
+  type          String   @default("Doctor") // Doctor | Hospital | Corporate | Franchise
+  speciality    String?
+  phone         String?
+  email         String?
+  commissionPct Float    @default(0)
+  creditLimit   Float    @default(0)
+  isActive      Boolean  @default(true)
+  createdAt     DateTime @default(now())
+}
+
+model HomeCollection {
+  id           String   @id @default(cuid())
+  bookingNo    String   @unique
+  patient      String
+  phone        String
+  area         String
+  pincode      String
+  tests        String
+  slot         String
+  scheduledFor DateTime
+  phlebotomist String?
+  status       String   @default("Requested") // Requested | Assigned | En Route | Collected | Cancelled
+  amount       Decimal  @default(0) @db.Decimal(12, 2)
+  paymentMode  String   @default("Prepaid")
+  notes        String?
+  centreId     String?
+  createdAt    DateTime @default(now())
+
+  @@index([status])
+  @@index([area])
+}
+
+// ── Phase 7: B2B franchise invoicing ─────────────────────────────────────────
+
+model FranchiseInvoice {
+  id            String                 @id @default(cuid())
+  invoiceNo     String                 @unique // FI/2026-27/13817/0007
+  franchiseCode String
+  franchiseName String
+  centreCode    String
+  financialYear String
+  periodFrom    DateTime
+  periodTo      DateTime
+  placeOfSupply String // two-digit GST state code
+  supplyType    String                 @default("intra-state")
+  taxable       Decimal                @default(0) @db.Decimal(12, 2)
+  cgst          Decimal                @default(0) @db.Decimal(12, 2)
+  sgst          Decimal                @default(0) @db.Decimal(12, 2)
+  igst          Decimal                @default(0) @db.Decimal(12, 2)
+  roundOff      Decimal                @default(0) @db.Decimal(12, 2)
+  grandTotal    Decimal                @default(0) @db.Decimal(12, 2)
+  commission    Decimal                @default(0) @db.Decimal(12, 2)
+  tds           Decimal                @default(0) @db.Decimal(12, 2)
+  netPayable    Decimal                @default(0) @db.Decimal(12, 2)
+  status        String                 @default("Draft") // Draft | Issued | Paid | Overdue | Cancelled
+  issuedAt      DateTime?
+  dueAt         DateTime?
+  createdAt     DateTime               @default(now())
+  lines         FranchiseInvoiceLine[]
+
+  @@index([franchiseCode])
+  @@index([status])
+}
+
+model FranchiseInvoiceLine {
+  id          String           @id @default(cuid())
+  invoiceId   String
+  invoice     FranchiseInvoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  description String
+  sacCode     String           @default("999312")
+  quantity    Int
+  rate        Decimal          @db.Decimal(12, 2)
+  taxable     Decimal          @db.Decimal(12, 2)
+  cgst        Decimal          @default(0) @db.Decimal(12, 2)
+  sgst        Decimal          @default(0) @db.Decimal(12, 2)
+  igst        Decimal          @default(0) @db.Decimal(12, 2)
+  total       Decimal          @db.Decimal(12, 2)
+}
+
+// ── Phase 7: 7-year report archive ───────────────────────────────────────────
+
+model ReportArchive {
+  id             String    @id @default(cuid())
+  labNo          String
+  patientName    String?
+  centreCode     String?
+  storageKey     String    @unique // reports/2026/11/LAB-2201.pdf
+  driver         String    @default("local") // local | s3
+  contentType    String    @default("application/pdf")
+  bytes          Int
+  sha256         String
+  status         String    @default("Archived") // Archived | Purged | Failed
+  archivedBy     String?
+  archivedAt     DateTime  @default(now())
+  retentionUntil DateTime
+  lastVerifiedAt DateTime?
+
+  @@index([labNo])
+  @@index([retentionUntil])
+  @@index([archivedAt])
+}
+
+// ── Phase 8: dual-entity billing (hospital + pathology, separate GSTINs) ──────
+
+model BillingEntity {
+  id              String   @id @default(cuid())
+  code            String   @unique // HSP | PATH
+  name            String
+  legalName       String
+  type            String   @default("PATHOLOGY") // HOSPITAL | PATHOLOGY
+  gstin           String?
+  stateCode       String   @default("36")
+  invoicePrefix   String   @unique // HSP | PATH
+  exempt          Boolean  @default(false)
+  gstRate         Float    @default(5)
+  defaultSacCode  String   @default("999312")
+  /// Discount a cashier may grant alone, as a % of the bill.
+  discountAutoPct Float    @default(10)
+  /// Hard ceiling — above this a discount is refused, not queued.
+  discountMaxPct  Float    @default(25)
+  address         String?
+  bankAccount     String?
+  isDefault       Boolean  @default(false)
+  isActive        Boolean  @default(true)
+  createdAt       DateTime @default(now())
+
+  bills     Bill[]
+  receipts  Receipt[]
+  sequences EntitySequence[]
+  credits   ReferrerCredit[]
+}
+
+/// One row per entity × financial year × document kind, incremented in a
+/// transaction so two cashiers cannot print the same bill number.
+model EntitySequence {
+  id            String        @id @default(cuid())
+  entityId      String
+  entity        BillingEntity @relation(fields: [entityId], references: [id], onDelete: Cascade)
+  financialYear String
+  kind          String        @default("BILL") // BILL | RECEIPT
+  value         Int           @default(0)
+
+  @@unique([entityId, financialYear, kind])
+}
+
+/// Money collected by one entity on behalf of another. Never netted silently.
+model EntitySettlement {
+  id                    String   @id @default(cuid())
+  collectorEntityCode   String
+  beneficiaryEntityCode String
+  amount                Decimal  @db.Decimal(12, 2)
+  mode                  String   @default("NEFT")
+  reference             String?
+  createdBy             String?
+  createdAt             DateTime @default(now())
+
+  @@index([beneficiaryEntityCode])
+}
+
+/// Credit line for one account with one entity. A hospital cap must never gate
+/// pathology billing, so the limit lives on the pair — not on the account.
+model ReferrerCredit {
+  id           String        @id @default(cuid())
+  referrerCode String
+  entityId     String
+  entity       BillingEntity @relation(fields: [entityId], references: [id], onDelete: Cascade)
+  /// 0 = cash only for this entity.
+  creditLimit  Decimal       @default(0) @db.Decimal(12, 2)
+  updatedAt    DateTime      @updatedAt
+
+  @@unique([referrerCode, entityId])
+  @@index([referrerCode])
+}
+
+/// Refunds, kept separate from receipts so a refund never mutates the money
+/// that came in. `collectedByEntityCode` records whose payable it reduces.
+model EntityRefund {
+  id                    String   @id @default(cuid())
+  billId                String
+  entityCode            String
+  collectedByEntityCode String
+  amount                Decimal  @db.Decimal(12, 2)
+  reason                String
+  interEntity           Boolean  @default(false)
+  createdBy             String?
+  createdAt             DateTime @default(now())
+
+  @@index([billId])
+  @@index([entityCode])
+}
+
+/// ABDM consent artefact. Kept as its own row rather than reusing `Consent`
+/// (the consent-form master), because a consent artefact is a time-boxed grant
+/// to a named recipient for named HI types — not a PDF the patient signed.
+model ConsentArtefact {
+  id            String   @id @default(cuid())
+  patientId     String
+  abhaAddress   String?
+  purpose       String
+  hiTypes       String[]
+  grantedTo     String
+  requesterName String?
+  validFrom     DateTime
+  validTo       DateTime
+  status        String   @default("active")
+  createdAt     DateTime @default(now())
+
+  @@index([patientId])
+  @@index([status])
+}

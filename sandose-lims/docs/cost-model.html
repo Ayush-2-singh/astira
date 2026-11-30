@@ -1,0 +1,257 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SanDose LIMS — monthly cost model</title>
+<style>
+  :root{
+    --brown:#7a4a2b; --brown-2:#96552f; --paper:#fdfaf6; --card:#fff;
+    --line:#e7ded2; --ink:#22180f; --muted:#7c6a5a; --ok:#1f7a4d; --warn:#a8590b;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--paper);color:var(--ink);
+    font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+  header{background:var(--brown);color:#fff;padding:18px 22px}
+  header h1{margin:0;font-size:18px;letter-spacing:.2px}
+  header p{margin:4px 0 0;font-size:12px;color:#f0dcc9}
+  main{max-width:1080px;margin:0 auto;padding:18px}
+  .grid{display:grid;grid-template-columns:340px 1fr;gap:16px;align-items:start}
+  @media (max-width:860px){.grid{grid-template-columns:1fr}}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px}
+  .card h2{margin:0 0 10px;font-size:12px;text-transform:uppercase;letter-spacing:.08em;color:var(--brown)}
+  label{display:block;margin:10px 0 4px;font-size:12px;color:var(--muted)}
+  input[type=number],select{width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:8px;
+    background:#fff;font-size:14px;color:var(--ink)}
+  input[type=range]{width:100%}
+  .hint{font-size:11px;color:var(--muted);margin-top:3px}
+  .seg{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}
+  .seg button{flex:1 1 auto;padding:8px 10px;border:1px solid var(--line);background:#fff;border-radius:8px;
+    font-size:12px;cursor:pointer;color:var(--ink)}
+  .seg button[aria-pressed=true]{background:var(--brown);border-color:var(--brown);color:#fff}
+  table{width:100%;border-collapse:collapse}
+  th,td{text-align:left;padding:7px 6px;border-bottom:1px solid var(--line);font-size:13px}
+  th{font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);font-weight:600}
+  td.num,th.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+  tr.total td{font-weight:700;border-top:2px solid var(--line);font-size:15px}
+  tr.sub td{color:var(--muted);font-size:12px}
+  .bar{height:7px;border-radius:4px;background:#f1e7db;overflow:hidden;min-width:60px}
+  .bar>span{display:block;height:100%;background:var(--brown-2)}
+  .callouts{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;margin:0 0 14px}
+  .stat{background:#fff;border:1px solid var(--line);border-radius:12px;padding:12px 14px}
+  .stat span{display:block;font-size:11px;text-transform:uppercase;letter-spacing:.07em;color:var(--muted)}
+  .stat strong{display:block;font-size:22px;font-variant-numeric:tabular-nums;margin-top:2px}
+  .stat small{color:var(--muted);font-size:11px}
+  .verdict{margin:14px 0 0;padding:12px 14px;border-radius:10px;background:#fff8ef;border:1px solid #eeddc7;font-size:13px}
+  .verdict b{color:var(--warn)}
+  ul.levers{margin:6px 0 0;padding-left:18px}
+  ul.levers li{margin:5px 0;font-size:12.5px}
+  ul.levers em{font-style:normal;color:var(--ok);font-weight:600}
+  footer{max-width:1080px;margin:0 auto;padding:6px 18px 28px;color:var(--muted);font-size:11.5px}
+  .tag{display:inline-block;padding:1px 7px;border-radius:99px;background:#f3e9dd;color:var(--brown);
+    font-size:10.5px;letter-spacing:.04em;text-transform:uppercase}
+</style>
+</head>
+<body>
+<header>
+  <h1>SanDose LIMS — monthly cost model</h1>
+  <p>Offline calculator · ₹ INR · AWS ap-south-1 list prices, ₹88 = $1, Nov 2026 · every figure ±20 %</p>
+</header>
+
+<main>
+  <div class="grid">
+    <section class="card">
+      <h2>Your lab</h2>
+
+      <label for="patients">Patients per day</label>
+      <input id="patients" type="number" min="0" step="10" value="300">
+
+      <label for="bill">Average bill (₹)</label>
+      <input id="bill" type="number" min="0" step="50" value="800">
+
+      <label for="online">Share paid through the payment gateway (%)</label>
+      <input id="online" type="range" min="0" max="100" step="5" value="40">
+      <div class="hint"><span id="onlineOut">40</span>% · the rest is cash / direct UPI QR at the counter (0 % MDR)</div>
+
+      <label for="wa">WhatsApp messages per patient</label>
+      <input id="wa" type="number" min="0" max="4" step="1" value="1">
+
+      <label for="markup">Provider markup per WhatsApp message (₹)</label>
+      <input id="markup" type="number" min="0" step="0.05" value="0.05">
+
+      <label for="sms">Patients that fall back to SMS (%)</label>
+      <input id="sms" type="number" min="0" max="100" step="5" value="0">
+
+      <label for="scan">Scanned images added per month (GB)</label>
+      <input id="scan" type="number" min="0" step="1" value="0">
+      <div class="hint">0 if reports are text PDFs only (~3 KB each)</div>
+
+      <label>Infrastructure</label>
+      <div class="seg" id="plan">
+        <button type="button" data-plan="A" aria-pressed="true">A · one small VM</button>
+        <button type="button" data-plan="B" aria-pressed="false">B · managed AWS</button>
+        <button type="button" data-plan="BNAT" aria-pressed="false">B + NAT</button>
+        <button type="button" data-plan="C" aria-pressed="false">C · on-prem</button>
+      </div>
+      <div class="hint" id="planNote"></div>
+    </section>
+
+    <section>
+      <div class="callouts">
+        <div class="stat"><span>Monthly total</span><strong id="total">—</strong><small id="totalUsd">—</small></div>
+        <div class="stat"><span>Per patient</span><strong id="perPatient">—</strong><small>all-in, variable + infra</small></div>
+        <div class="stat"><span>Largest line</span><strong id="topLine" style="font-size:15px">—</strong><small id="topShare">—</small></div>
+      </div>
+
+      <div class="card">
+        <h2>Where the money goes</h2>
+        <table>
+          <thead>
+            <tr><th>Line</th><th class="num">Monthly</th><th class="num">Share</th><th style="width:110px"></th></tr>
+          </thead>
+          <tbody id="rows"></tbody>
+        </table>
+        <div class="verdict" id="verdict"></div>
+      </div>
+
+      <div class="card" style="margin-top:14px">
+        <h2>Levers, in the order they pay back</h2>
+        <ul class="levers" id="levers"></ul>
+      </div>
+    </section>
+  </div>
+</main>
+
+<footer>
+  Estimates only: Meta utility template ₹0.115 and marketing ₹0.8631 per delivered message (India, from 1 Oct 2026,
+  1,000 free service replies per number per month); Razorpay 2 % + 18 % GST on the fee (≈ 2.36 % effective);
+  SMS DLT ₹0.20; S3 Standard ₹2.2/GB-month, Glacier Instant Retrieval ₹0.44/GB-month.
+  Storage for text PDFs is rounding-error — this model only charges storage if you add scanned images.
+  Sources of truth: your Meta BSP invoice, your Razorpay dashboard, the AWS pricing calculator.
+</footer>
+
+<script>
+(function () {
+  var RATE = {
+    waUtility: 0.115, sms: 0.20, pg: 0.02 * 1.18,
+    s3Hot: 2.2, s3Cold: 0.44, usd: 88
+  };
+  var PLANS = {
+    A:    { label: 'Option A — one small VM (Caddy + Postgres on the box)', infra: 2250,
+            note: 'Compute ₹1,600 · backups ₹150 · monitoring ₹500. No ALB, no NAT, no managed DB.' },
+    B:    { label: 'Option B — managed AWS (CloudFront + Fargate + RDS)', infra: 7460,
+            note: '2× Fargate ₹3,200 · ALB ₹1,760 · RDS single-AZ ₹1,400 · secrets/logs ₹400 · monitoring ₹500. No NAT.' },
+    BNAT: { label: 'Option B with a NAT Gateway', infra: 11060,
+            note: 'Option B + ₹3,600 for the NAT Gateway — the most avoidable line on the page.' },
+    C:    { label: 'Option C — on-prem server in the lab', infra: 1400,
+            note: 'Power ~₹800 · offsite backup ₹200 · monitoring ₹500. ₹60–90k one-time hardware.' }
+  };
+
+  var el = function (id) { return document.getElementById(id); };
+  var plan = 'A';
+
+  function money(n) {
+    return '₹' + Math.round(n).toLocaleString('en-IN');
+  }
+
+  function num(id) {
+    var v = parseFloat(el(id).value);
+    return isFinite(v) && v >= 0 ? v : 0;
+  }
+
+  function compute() {
+    var patients = num('patients'), bill = num('bill'), online = num('online') / 100;
+    var wa = num('wa'), markup = num('markup'), smsPct = num('sms') / 100, scanGb = num('scan');
+    var perMonth = patients * 30;
+
+    var lines = [];
+    function add(name, amount, note) { lines.push({ name: name, amount: amount, note: note || '' }); }
+
+    add('Payment gateway fees',
+      perMonth * online * bill * RATE.pg,
+      Math.round(perMonth * online).toLocaleString('en-IN') + ' online bills × ' + money(bill) + ' × 2.36 %');
+
+    add('WhatsApp report notifications',
+      perMonth * wa * (RATE.waUtility + markup),
+      perMonth * wa + ' msgs × ₹' + (RATE.waUtility + markup).toFixed(3) + ' (utility ₹0.115 + ₹' + markup.toFixed(2) + ' markup)');
+
+    add('SMS fallback', perMonth * smsPct * RATE.sms,
+      Math.round(perMonth * smsPct).toLocaleString('en-IN') + ' SMS × ₹' + RATE.sms.toFixed(2));
+
+    var hot = Math.min(scanGb, scanGb * 3), cold = Math.max(0, scanGb * 12 - hot);
+    add('Report / image storage', hot * RATE.s3Hot + cold * RATE.s3Cold,
+      scanGb ? (hot.toFixed(0) + ' GB hot × ₹2.2 + ' + cold.toFixed(0) + ' GB cold × ₹0.44') : 'text PDFs only — rounding error');
+
+    add('Infrastructure — ' + plan, PLANS[plan].infra, PLANS[plan].label);
+    add('Monitoring & secrets', 500, 'uptime checks, Sentry free tier, alarm emails');
+
+    var total = lines.reduce(function (s, l) { return s + l.amount; }, 0);
+    var max = Math.max.apply(null, lines.map(function (l) { return l.amount; })) || 1;
+
+    el('rows').innerHTML = lines.map(function (l) {
+      var share = total ? (l.amount / total) * 100 : 0;
+      return '<tr><td>' + l.name + (l.note ? '<div class="hint">' + l.note + '</div>' : '') + '</td>' +
+        '<td class="num">' + money(l.amount) + '</td>' +
+        '<td class="num">' + share.toFixed(1) + '%</td>' +
+        '<td><div class="bar"><span style="width:' + Math.max(1, (l.amount / max) * 100) + '%"></span></div></td></tr>';
+    }).join('') + '<tr class="total"><td>Total per month</td><td class="num">' + money(total) +
+      '</td><td class="num">100%</td><td></td></tr>' +
+      '<tr class="sub"><td>Per patient</td><td class="num">' + money(perMonth ? total / perMonth : 0) +
+      '</td><td class="num"></td><td></td></tr>';
+
+    el('total').textContent = money(total);
+    el('totalUsd').textContent = '≈ $' + Math.round(total / RATE.usd).toLocaleString('en-US') + ' · ' +
+      Math.round(total * 12).toLocaleString('en-IN') + '/year';
+    el('perPatient').textContent = money(perMonth ? total / perMonth : 0);
+    el('onlineOut').textContent = Math.round(online * 100);
+    el('planNote').textContent = PLANS[plan].note;
+
+    var top = lines.reduce(function (a, b) { return a.amount >= b.amount ? a : b; });
+    el('topLine').textContent = top.name.replace(' — ' + plan, '');
+    el('topShare').textContent = total ? ((top.amount / total) * 100).toFixed(0) + '% of the monthly total' : '—';
+
+    var pgShare = total ? (lines[0].amount / total) * 100 : 0;
+    el('verdict').innerHTML = pgShare >= 80
+      ? '<b>Gateway fees are ' + pgShare.toFixed(0) + '% of your bill.</b> Do not spend a day shaving server cost — ' +
+        'every infrastructure lever in this page combined is worth less than a 0.5 percentage-point cut in the ' +
+        'gateway rate. Push cash / direct UPI QR at the counter, and renegotiate above ₹50 lakh/year of processing.'
+      : pgShare >= 40
+        ? '<b>Gateway fees are ' + pgShare.toFixed(0) + '% of the bill.</b> Worth a commercial conversation; ' +
+          'infrastructure is still noise at ' + ((PLANS[plan].infra / total) * 100).toFixed(0) + '%.'
+        : 'At this mix, infrastructure and messaging are the story. Keep the VM small and watch WhatsApp ' +
+          'template categories — marketing ₹0.8631 vs utility ₹0.115 is a 7.5× switch.';
+
+    var levers = [
+      [PLANS[plan].infra > 3000 ? 'Drop to Option A (one small VM)' : 'Already on the cheapest shape',
+       PLANS[plan].infra > 3000 ? 'saves ' + money(PLANS[plan].infra - PLANS.A.infra) + '/mo' : 'no saving left here'],
+      ['Skip the NAT Gateway', 'saves ₹3,600/mo'],
+      ['Single-AZ RDS + PITR instead of Multi-AZ', 'saves ₹1,400/mo'],
+      ['No ElastiCache — Redis is in docker-compose but unused in code', 'saves ₹1,700–3,500/mo'],
+      ['CloudWatch log retention 14 days', 'saves ₹200–1,500/mo'],
+      ['Graviton (t4g / m7g)', '20 % off compute, no code change'],
+      ['Cache rendered PDFs in S3', 'kills the only CPU spike you have'],
+      ['Glacier IR after 90 days for the 7-year archive', '80–95 % off cold storage'],
+      ['1-year Savings Plan after 3 months of real usage', '25–30 % off compute — not before']
+    ];
+    el('levers').innerHTML = levers.map(function (l) {
+      return '<li><span class="tag">lever</span> ' + l[0] + ' — <em>' + l[1] + '</em></li>';
+    }).join('');
+  }
+
+  Array.prototype.forEach.call(document.querySelectorAll('#plan button'), function (b) {
+    b.addEventListener('click', function () {
+      plan = b.getAttribute('data-plan');
+      Array.prototype.forEach.call(document.querySelectorAll('#plan button'), function (o) {
+        o.setAttribute('aria-pressed', String(o === b));
+      });
+      compute();
+    });
+  });
+  Array.prototype.forEach.call(document.querySelectorAll('input'), function (i) {
+    i.addEventListener('input', compute);
+  });
+  compute();
+})();
+</script>
+</body>
+</html>

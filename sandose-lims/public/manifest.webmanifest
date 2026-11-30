@@ -1,0 +1,24 @@
+{
+  "name": "SanDose LIMS — Lapetos Healthcare",
+  "short_name": "SanDose",
+  "description": "Laboratory information system for Lapetos Healthcare: collection, results, QC and reports.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#faf6f1",
+  "theme_color": "#7a4a2b",
+  "lang": "en-IN",
+  "categories": ["medical", "productivity"],
+  "icons": [
+    { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/maskable-192.png", "sizes": "192x192", "type": "image/png", "purpose": "maskable" },
+    { "src": "/icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "My route", "short_name": "Route", "url": "/phlebotomy", "description": "Today's home collection stops" },
+    { "name": "Result entry", "short_name": "Results", "url": "/laboratory/result-entry" },
+    { "name": "Quality control", "short_name": "QC", "url": "/laboratory/quality-control" }
+  ]
+}

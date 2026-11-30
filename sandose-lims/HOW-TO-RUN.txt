@@ -1,0 +1,29 @@
+SanDose LIMS — what is in this zip
+=================================
+
+Source, docs, tests and config only. No node_modules, no build output, no .env.
+
+Run it:
+  cd sandose-lims
+  npm install                     # frontend
+  cd backend && npm install       # API
+  cp .env.example .env            # then set JWT_SECRET (32+ chars)
+  docker compose up -d            # PostgreSQL 16
+  npx prisma migrate deploy && npm run prisma:seed
+  npm run start:dev               # API on :3001
+  cd .. && npm run dev            # UI on :5173
+
+Verify it:
+  cd backend && npm run build && npm run test:all   # 537 assertions, 10 suites
+  cd .. && npm run build && npm run test:all        # 85 Playwright tests
+                                                  # (needs PLAYWRIGHT_BROWSERS_PATH / npx playwright install)
+
+Read first:
+  README.md                      features, phases 1-11, how to run
+  docs/SWITCHOVER.md             moving a lab off its current LIMS
+  docs/PRODUCTION-READINESS.md   go-live gaps + the India cost model
+  docs/API.md                    all 131 endpoints
+  docs/samples/patient-export.csv  the dirty import file the tests run
+
+Known limits: no PostgreSQL ships with this zip, so /api/v1/ready returns 503
+until you start one and run the migration. That is expected, not a bug.
