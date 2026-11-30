@@ -18,7 +18,17 @@ The app runs fully in **mock mode** out of the box — all 28 pages work with sa
 
 ## Full stack (frontend + backend + DB)
 
-### Option A — Postgres without Docker (use this if OrbStack/Docker is not usable)
+Works the same on **macOS** and on a **Windows desktop / lab PC**. Same code, same
+`.env` keys — only the database install and the shell syntax differ.
+
+| | macOS | Windows desktop |
+|---|---|---|
+| Node | 20 LTS (`brew install node@20`) | 20 LTS (MSI from nodejs.org) |
+| PostgreSQL | `brew install postgresql@16` (no Docker) | Docker Desktop, or the PostgreSQL 16 installer |
+| Shell | Terminal (bash/zsh) | PowerShell |
+| Bridge folder | `~/lis-bridge/Result` | `C:\lis-bridge\Result` |
+
+### macOS — Option A: Postgres without Docker (use this if OrbStack/Docker is not usable)
 
 ```bash
 brew install postgresql@16      # once per Mac
@@ -44,14 +54,62 @@ npm run prisma:seed     # admin@lapetos.in / Admin@123
 $PG/pg_ctl -D var/pgdata stop -m fast
 ```
 
-### Option B — Docker
+### macOS — Option B: Docker
 
 ```bash
-cd backend && cp .env.example .env && docker compose up -d
+cd backend && cp .env.example .env && docker compose up -d db
 npm install && npx prisma migrate deploy && npm run prisma:seed
 ```
 
-### Start the two servers (either option)
+### Windows desktop — Option A: Docker Desktop (recommended)
+
+Install Docker Desktop, then in **PowerShell**:
+
+```powershell
+cd backend
+copy .env.example .env
+docker compose up -d db
+npm install
+npx prisma migrate deploy
+npm run prisma:seed
+```
+
+Edit `backend\.env` (Notepad works) and set at least:
+
+```ini
+DATABASE_URL="postgresql://sandose:password@localhost:5432/sandose_lims?schema=public"
+JWT_SECRET="<32+ random characters>"
+PORT=3001
+FRONTEND_URL="http://localhost:5173"
+```
+
+### Windows desktop — Option B: PostgreSQL installer (no Docker)
+
+1. Install **PostgreSQL 16** from the EDB installer. Keep port `5432`, remember the
+   `postgres` password.
+2. Create the database:
+   ```powershell
+   & "C:\Program Files\PostgreSQL\16\bin\createdb.exe" -U postgres sandose
+   ```
+3. In `backend\.env` point at it:
+   ```ini
+   DATABASE_URL="postgresql://postgres:<password>@127.0.0.1:5432/sandose?schema=public"
+   ```
+4. Migrate and seed:
+   ```powershell
+   cd backend
+   npm install
+   npx prisma migrate deploy
+   npm run prisma:seed
+   ```
+
+> Windows paths in `.env` must be single-quoted (`BRIDGE_RESULT_DIR='C:\lis-bridge\Result'`)
+> so backslashes are not read as escapes. The same applies to UNC shares
+> (`'\\LABPC\lis-bridge\Result'`).
+
+### Start the two servers
+
+**macOS (bash):**
 
 ```bash
 # backend
@@ -62,11 +120,28 @@ echo 'VITE_API_URL=http://localhost:3001/api/v1' > .env
 npm run dev                          # http://localhost:5173
 ```
 
+**Windows desktop (PowerShell):**
+
+```powershell
+# backend
+cd backend
+npm run start:dev                    # http://localhost:3001/api/v1
+
+# frontend, second window, from the project root
+Set-Content .env 'VITE_API_URL=http://127.0.0.1:3001/api/v1'
+npm install
+npm run dev                          # http://localhost:5173
+```
+
+Check the API is actually up (either OS): `GET http://127.0.0.1:3001/api/v1/ready`
+should answer `{"status":"ready"}`; `503` means the database is not reachable.
+
 If the browser blocks the login call, the API's `FRONTEND_URL` must equal the dev
 server origin (`http://localhost:5173` by default) — CORS rejects anything else.
 
 If port 3001 is already taken (some editors answer `426 Upgrade Required` there),
-start the API on another port (`PORT=3010`) and point `VITE_API_URL` at it.
+start the API on another port and point `VITE_API_URL` at it — macOS:
+`PORT=3010 npm run start:dev`, Windows PowerShell: `$env:PORT=3010; npm run start:dev`.
 
 With `VITE_API_URL` set the app is in **live mode**: it opens on a sign-in screen and
 keeps the JWT in `localStorage`, so every API call (bridge card included) is
@@ -94,17 +169,25 @@ the backend imports those lines into `Results` and `AnalyzerMessage`.
 ```ini
 # backend/.env — point at the folder the bridge writes (UNC share works too)
 BRIDGE_ENABLED=true
-BRIDGE_RESULT_DIR=C:\lis-bridge\Result
+BRIDGE_RESULT_DIR='C:\lis-bridge\Result'
 BRIDGE_POLL_MS=5000
 BRIDGE_STATE_FILE=./var/bridge-state.json
 BRIDGE_MAP_FILE=./var/bridge-map.json
 BRIDGE_UNKNOWN_TESTS=skip          # create = pilot only
 ```
 
+On Windows the API and the bridge usually live on the same lab PC: allow the
+bridge ports once (`netsh advfirewall firewall add rule name="LIS Bridge 5500"
+dir=in action=allow protocol=TCP localport=5500`), keep `DataLog/` for diagnostics,
+and give the API service account read access to `C:\lis-bridge\Result`. On macOS a
+local test run can simply write to `~/lis-bridge/Result`.
+
 Then in the UI: **Integrations → ASTM bridge** shows the last scan, imported /
 duplicate / skipped counts and every unmapped machine parameter — pick a test and
 press **Map**, no file editing. Full checklist, formats, mapping rules and
-troubleshooting: [`docs/BRIDGE.md`](docs/BRIDGE.md). Going to a hospital to
+troubleshooting: [`docs/BRIDGE.md`](docs/BRIDGE.md). Step-by-step for a fresh
+machine (macOS test box or Windows lab PC, Medonic M51 + Meglumi X3):
+[`docs/BRIDGE-SETUP-GUIDE.md`](docs/BRIDGE-SETUP-GUIDE.md). Going to a hospital to
 connect machines by hand? Take [`docs/MACHINE-FIELD-GUIDE.md`](docs/MACHINE-FIELD-GUIDE.md)
 — cables, per-family serial defaults, the ten-minute procedure and a fill-in
 record sheet.
