@@ -16,16 +16,27 @@ services:
     ports:
       - "6379:6379"
 
+  rabbitmq:
+    image: rabbitmq:3-management-alpine
+    environment:
+      RABBITMQ_DEFAULT_USER: sandose
+      RABBITMQ_DEFAULT_PASS: sandose
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+
   api:
     build: .
     ports:
       - "3001:3001"
     environment:
       DATABASE_URL: postgresql://sandose:password@db:5432/sandose_lims?schema=public
-      JWT_SECRET: change-me-in-production
+      JWT_SECRET: change-me-in-production-32chars-min
       PORT: 3001
+      RABBITMQ_URL: amqp://sandose:sandose@rabbitmq:5672
     depends_on:
       - db
+      - rabbitmq
 
 volumes:
   pgdata:

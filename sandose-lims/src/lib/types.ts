@@ -241,6 +241,14 @@ export type BridgeStatus = {
   lastSummary: BridgeScanSummary | null;
   /** Results in the database that no sample points at (wrong ID on the analyser). */
   unlinkedResults: number;
+  /** file = this API polls the result folder. rabbitmq = a publisher on the lab PC feeds the queue. */
+  transport?: "file" | "rabbitmq";
+  queue?: {
+    name: string;
+    connected: boolean;
+    consumed: number;
+    lastError: string | null;
+  } | null;
 };
 
 /** Results the bridge imported but could not attach to a sample, per lab number. */

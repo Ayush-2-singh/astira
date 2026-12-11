@@ -381,14 +381,20 @@ export function BridgeCard({
         <div>
           <span className="overline">ASTM bridge</span>
           <p>
-            lis-bridge.exe talks to the analyser over serial/TCP and drops result files this backend watches. Samples
-            must carry the barcode the machine sends, and each machine parameter needs a test-master code (or a line in
-            the mapping file).
+            {current?.transport === "rabbitmq"
+              ? "lis-bridge writes result files on the lab PC. A publisher next to the bridge puts each line on RabbitMQ, and this API imports from that queue. Samples must carry the barcode the machine sends, and each machine parameter needs a test-master code."
+              : "lis-bridge.exe talks to the analyser over serial/TCP and drops result files this backend watches. Samples must carry the barcode the machine sends, and each machine parameter needs a test-master code (or a line in the mapping file)."}
           </p>
         </div>
         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
           <StatusBadge status={!current?.enabled ? "Dry-run" : current.lastError ? "Failed" : "Active"} />
-          <button className="button button-primary" type="button" onClick={scanNow} disabled={scanning || !current?.enabled}>
+          <button
+            className="button button-primary"
+            type="button"
+            onClick={scanNow}
+            disabled={scanning || !current?.enabled || current?.transport === "rabbitmq"}
+            title={current?.transport === "rabbitmq" ? "The lab PC publisher feeds RabbitMQ. This API does not scan the folder." : undefined}
+          >
             <Icon name="download" size={16} /> {scanning ? "Scanning…" : "Scan now"}
           </button>
         </div>
@@ -408,8 +414,20 @@ export function BridgeCard({
       </div>
 
       <div style={{ display: "flex", flexWrap: "wrap", gap: 12, marginTop: 10, fontSize: 11 }}>
-        <span className="helper-copy"><Icon name="machine" size={14} /> Watching <span className="code-value">{current?.resultDir ?? "—"}</span></span>
-        <span className="helper-copy"><Icon name="info" size={14} /> every {Math.round((current?.pollMs ?? 5000) / 1000)}s · {current?.filesTracked ?? 0} file(s) tracked</span>
+        {current?.transport === "rabbitmq" ? (
+          <span className="helper-copy">
+            <Icon name="network" size={14} /> Queue <span className="code-value">{current.queue?.name ?? "sandose.bridge.results"}</span>
+            {" · "}
+            {current.queue?.connected ? "connected" : "disconnected"}
+            {" · "}
+            {current.queue?.consumed ?? 0} consumed
+          </span>
+        ) : (
+          <>
+            <span className="helper-copy"><Icon name="machine" size={14} /> Watching <span className="code-value">{current?.resultDir ?? "—"}</span></span>
+            <span className="helper-copy"><Icon name="info" size={14} /> every {Math.round((current?.pollMs ?? 5000) / 1000)}s · {current?.filesTracked ?? 0} file(s) tracked</span>
+          </>
+        )}
       </div>
 
       {unlinkedTotal > 0 && (

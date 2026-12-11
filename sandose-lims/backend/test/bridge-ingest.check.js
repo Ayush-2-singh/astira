@@ -94,6 +94,7 @@ const LINE = (param, value, extra = '') =>
   (extra ? `,${extra}` : '');
 
 async function main() {
+  delete process.env.RABBITMQ_URL;
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'bridge-ingest-'));
   const resultDir = path.join(tmp, 'Result');
   fs.mkdirSync(resultDir);
@@ -247,6 +248,16 @@ async function main() {
   ok('unmap removes the entry', !('ZZZ UNKNOWN' in removed.entries), JSON.stringify(removed.entries));
   ok('unmap persisted', !('ZZZ UNKNOWN' in JSON.parse(fs.readFileSync(process.env.BRIDGE_MAP_FILE, 'utf8'))));
   ok('unmapping an unknown parameter rejected', Boolean(await rejects(service.unmapParameter('ZZZ UNKNOWN'))));
+
+  // ── one queue message is one result line ──
+  const before = prisma._results.length;
+  const queued = await service.ingestLine(
+    LINE('UREA', '44', 'Units:mg/dL,RefRange:15-40,Flag:H'),
+    'from-queue.txt',
+  );
+  ok('queue line imports', queued.imported === 1 && prisma._results.length === before + 1, JSON.stringify(queued));
+  const junk = await service.ingestLine('not-a-result', 'from-queue.txt');
+  ok('queue junk is invalid and not stored', junk.invalid === 1 && junk.imported === 0, JSON.stringify(junk));
 
   fs.rmSync(tmp, { recursive: true, force: true });
 

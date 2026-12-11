@@ -3,20 +3,19 @@ import { promises as fs } from 'fs';
 import { dirname, join, resolve } from 'path';
 import { PrismaService } from '../common/prisma.service';
 import { BridgeResultRow, parseBridgeResultLine } from './bridge.parser';
+import { BRIDGE_QUEUE } from './bridge-queue';
 
 /**
- * Ingests the result files written by the Windows ASTM bridge (lis-bridge).
+ * Turns one bridge result line into ERP Results.
  *
- * Flow:
- *   analyser → lis-bridge.exe → Result/YYYYMMDD_.txt → this service → ERP Results
+ * File mode (no RABBITMQ_URL):
+ *   analyser → lis-bridge → Result/YYYYMMDD_.txt → this service polls → Results
  *
- * The files are append-only, so progress is tracked as a byte offset per file in
- * a small JSON state file: restarting the API never re-imports yesterday's
- * results, and a partially written final line is left for the next scan.
+ * Queue mode (RABBITMQ_URL set):
+ *   analyser → lis-bridge → Result/*.txt → bridge-publisher → RabbitMQ → ingestLine
  *
- * Enable with:
- *   BRIDGE_ENABLED=true
- *   BRIDGE_RESULT_DIR="C:\\lis-bridge\\Result"
+ * The publisher owns the file offsets in queue mode, so this process does not
+ * poll the result folder and does not need to see it.
  */
 export type BridgeScanSummary = {
   scannedAt: string;
@@ -45,6 +44,11 @@ export class BridgeIngestService implements OnModuleInit, OnModuleDestroy {
   private lastScanAt: string | null = null;
   private lastSummary: BridgeScanSummary | null = null;
   private lastError: string | null = null;
+  private queueRuntime: { connected: boolean; consumed: number; lastError: string | null } = {
+    connected: false,
+    consumed: 0,
+    lastError: null,
+  };
   /** Test master snapshot for one scan — reset at the start of every scan. */
   private testCache: Array<{ id: string; code: string; name: string }> | null = null;
 
@@ -73,6 +77,11 @@ export class BridgeIngestService implements OnModuleInit, OnModuleDestroy {
     return resolve(process.env.BRIDGE_MAP_FILE ?? './var/bridge-map.json');
   }
 
+  /** Queue mode: the lab-PC publisher reads the files; this API only consumes. */
+  private get usesQueue(): boolean {
+    return (process.env.RABBITMQ_URL ?? '').trim().length > 0;
+  }
+
   /** create = make a TestMaster from an unknown machine parameter (pilot only). */
   private get autoCreateTests(): boolean {
     return process.env.BRIDGE_UNKNOWN_TESTS === 'create';
@@ -87,6 +96,10 @@ export class BridgeIngestService implements OnModuleInit, OnModuleDestroy {
 
   onModuleInit() {
     if (!this.enabled) return;
+    if (this.usesQueue) {
+      this.logger.log('Bridge results arrive on RabbitMQ; file polling is off');
+      return;
+    }
     if (!this.resultDir) {
       this.logger.warn('BRIDGE_ENABLED=true but BRIDGE_RESULT_DIR is empty — bridge ingest is idle');
       return;
@@ -117,10 +130,107 @@ export class BridgeIngestService implements OnModuleInit, OnModuleDestroy {
       unknownTests: this.autoCreateTests ? 'create' : 'skip',
       filesTracked: Object.keys(this.offsets).length,
       lastScanAt: this.lastScanAt,
-      lastError: this.lastError,
+      lastError: this.queueRuntime.lastError ?? this.lastError,
       lastSummary: this.lastSummary,
       unlinkedResults: await this.prisma.result.count({ where: { sampleId: null } }),
+      transport: this.usesQueue ? 'rabbitmq' : 'file',
+      queue: this.usesQueue
+        ? {
+            name: BRIDGE_QUEUE,
+            connected: this.queueRuntime.connected,
+            consumed: this.queueRuntime.consumed,
+            lastError: this.queueRuntime.lastError,
+          }
+        : null,
     };
+  }
+
+  /** Consumer health, so the Integrations card can show the queue. */
+  noteQueue(update: { connected?: boolean; consumed?: number; lastError?: string | null }) {
+    if (update.connected !== undefined) this.queueRuntime.connected = update.connected;
+    if (update.consumed !== undefined) this.queueRuntime.consumed = update.consumed;
+    if (update.lastError !== undefined) this.queueRuntime.lastError = update.lastError;
+  }
+
+  /**
+   * Import one result line delivered by RabbitMQ. Throws when the database
+   * write failed so the consumer can retry; an unreadable line is counted
+   * invalid and does not throw.
+   */
+  async ingestLine(line: string, sourceFile: string): Promise<BridgeScanSummary> {
+    this.testCache = null;
+    const summary: BridgeScanSummary = {
+      scannedAt: new Date().toISOString(),
+      files: 0,
+      lines: 1,
+      imported: 0,
+      duplicates: 0,
+      skipped: 0,
+      invalid: 0,
+      unmapped: [],
+      unlinked: 0,
+      unlinkedLabNos: [],
+      errors: [],
+    };
+
+    const row = parseBridgeResultLine(line);
+    if (!row) {
+      summary.invalid = 1;
+      this.foldSummary(summary);
+      return summary;
+    }
+
+    const outcome = await this.ingestRows([row], sourceFile);
+    summary.imported = outcome.imported;
+    summary.duplicates = outcome.duplicates;
+    summary.skipped = outcome.skipped;
+    summary.unmapped = outcome.unmapped;
+    summary.unlinked = outcome.unlinked;
+    summary.unlinkedLabNos = outcome.unlinkedLabNos;
+    summary.errors = outcome.errors;
+
+    if (outcome.errors.length) {
+      throw new Error(outcome.errors.join('; '));
+    }
+
+    this.foldSummary(summary);
+    if (summary.imported > 0) {
+      this.logger.log(`Bridge queue: imported ${row.param}=${row.value} for ${row.labNo}`);
+    }
+    return summary;
+  }
+
+  private foldSummary(summary: BridgeScanSummary) {
+    const didSomething =
+      summary.imported > 0 ||
+      summary.duplicates > 0 ||
+      summary.skipped > 0 ||
+      summary.unlinked > 0 ||
+      summary.invalid > 0 ||
+      summary.errors.length > 0;
+    if (!didSomething) return;
+
+    if (!this.usesQueue || !this.lastSummary) {
+      this.lastSummary = summary;
+      this.lastScanAt = summary.scannedAt;
+      return;
+    }
+
+    const prev = this.lastSummary;
+    this.lastSummary = {
+      scannedAt: summary.scannedAt,
+      files: prev.files + summary.files,
+      lines: prev.lines + summary.lines,
+      imported: prev.imported + summary.imported,
+      duplicates: prev.duplicates + summary.duplicates,
+      skipped: prev.skipped + summary.skipped,
+      invalid: prev.invalid + summary.invalid,
+      unmapped: [...new Set([...prev.unmapped, ...summary.unmapped])],
+      unlinked: prev.unlinked + summary.unlinked,
+      unlinkedLabNos: [...new Set([...prev.unlinkedLabNos, ...summary.unlinkedLabNos])],
+      errors: [...prev.errors, ...summary.errors].slice(-20),
+    };
+    this.lastScanAt = summary.scannedAt;
   }
 
   // ── scanning ──────────────────────────────────────────────────────────────
@@ -139,6 +249,12 @@ export class BridgeIngestService implements OnModuleInit, OnModuleDestroy {
       unlinkedLabNos: [],
       errors: [],
     };
+
+    if (this.usesQueue) {
+      throw new BadRequestException(
+        'Results are delivered through RabbitMQ. The bridge publisher on the lab PC reads the result folder.',
+      );
+    }
 
     if (this.scanning) {
       summary.errors.push('A scan is already running');
