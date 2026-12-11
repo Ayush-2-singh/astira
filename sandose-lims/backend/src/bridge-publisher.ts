@@ -20,26 +20,31 @@ import {
 const DEFAULT_POLL_MS = 2000;
 
 function loadEnvFile() {
-  let text: string;
-  try {
-    text = readFileSync(resolve(process.cwd(), '.env'), 'utf8');
-  } catch {
-    return;
-  }
-  for (const raw of text.split(/\r?\n/)) {
-    const line = raw.trim();
-    if (!line || line.startsWith('#')) continue;
-    const idx = line.indexOf('=');
-    if (idx === -1) continue;
-    const key = line.slice(0, idx).trim();
-    let value = line.slice(idx + 1).trim();
-    if (
-      (value.startsWith('"') && value.endsWith('"')) ||
-      (value.startsWith("'") && value.endsWith("'"))
-    ) {
-      value = value.slice(1, -1);
+  // Prefer .env, then the lab-PC helper file. Always apply file values so an
+  // empty shell variable cannot hide a correct .env (common on Windows).
+  for (const name of ['.env', 'lab-pc.publish.env']) {
+    let text: string;
+    try {
+      text = readFileSync(resolve(process.cwd(), name), 'utf8');
+    } catch {
+      continue;
     }
-    if (key && process.env[key] === undefined) process.env[key] = value;
+    text = text.replace(/^\uFEFF/, ''); // Windows Notepad / VS Code UTF-8 BOM
+    for (const raw of text.split(/\r?\n/)) {
+      const line = raw.trim();
+      if (!line || line.startsWith('#')) continue;
+      const idx = line.indexOf('=');
+      if (idx === -1) continue;
+      const key = line.slice(0, idx).trim().replace(/^\uFEFF/, '');
+      let value = line.slice(idx + 1).trim();
+      if (
+        (value.startsWith('"') && value.endsWith('"')) ||
+        (value.startsWith("'") && value.endsWith("'"))
+      ) {
+        value = value.slice(1, -1);
+      }
+      if (key) process.env[key] = value;
+    }
   }
 }
 
@@ -128,6 +133,9 @@ async function main() {
   const resultDir = (process.env.BRIDGE_RESULT_DIR ?? '').trim();
   if (!url || !resultDir) {
     console.error('Set RABBITMQ_URL and BRIDGE_RESULT_DIR. This process runs next to lis-bridge, not inside the API.');
+    console.error(`  RABBITMQ_URL=${url ? '(set)' : '(missing)'}  BRIDGE_RESULT_DIR=${resultDir ? '(set)' : '(missing)'}`);
+    console.error(`  cwd=${process.cwd()}`);
+    console.error(`  Tip (PowerShell): $env:RABBITMQ_URL="amqp://sandose:sandose@192.168.101.66:5672"; $env:BRIDGE_RESULT_DIR="C:\\lis-bridge\\Result"; npm run bridge:publish`);
     process.exit(1);
   }
 
